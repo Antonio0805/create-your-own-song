@@ -1,0 +1,575 @@
+# app.py
+
+from flask import Flask, render_template, request
+import requests
+from deep_translator import GoogleTranslator
+import openai
+import urllib.parse
+
+#  API key
+openai.api_key = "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"
+
+app = Flask(__name__)
+
+#  Generează copertă AI pentru pagina principală
+def generate_cover_art(song, artist, genre, style, subject, user_description, custom_text):
+    prompt = (
+        f"A beautiful album cover in the style of {genre} music, "
+        f"{style} style, featuring a {subject}. "
+        f"Display the following text clearly on the image: '{custom_text}'. "
+        f"Also include song title '{song}' and artist name '{artist}' in artistic font. "
+        f"{user_description}. Vibrant colors, cinematic lighting, high quality, ArtStation trending."
+    )
+    print("🖼 Prompt imagine principală:", prompt)
+
+    try:
+        response = openai.images.generate(
+            model="dall-e-3",
+            prompt=prompt,
+            size="1024x1024",
+            quality="standard",
+            n=1
+        )
+        return response.data[0].url
+    except Exception as e:
+        print("⚠️ Eroare generare imagine:", e)
+        return None
+
+#  Recomandări pe baza genului
+RECOMMENDATIONS = {
+    "rock": ["Bohemian Rhapsody - Queen", "Smells Like Teen Spirit - Nirvana", "Hotel California - Eagles"],
+    "pop": ["Blinding Lights - The Weeknd", "Levitating - Dua Lipa", "Shape of You - Ed Sheeran"],
+    "rap": ["Lose Yourself - Eminem", "Sicko Mode - Travis Scott", "God's Plan - Drake"],
+    "manele": ["Mafia - Dani Mocanu", "Banii - Florin Salam", "Așa sunt zilele mele - Nicolae Guță"],
+    "classical": ["Moonlight Sonata - Beethoven", "Clair de Lune - Debussy", "Four Seasons - Vivaldi"]
+}
+
+#  Pagina principală
+@app.route('/', methods=['GET', 'POST'])
+def index():
+    lyrics = translated_lyrics = cover_url = youtube_link = ""
+    song = artist = genre = language = style = subject = user_description = custom_text = ""
+    recommendations = []
+
+    if request.method == 'POST':
+        song = request.form['song']
+        artist = request.form['artist']
+        genre = request.form['genre']
+        language = request.form['language']
+        style = request.form['style']
+        subject = request.form['subject']
+        user_description = request.form['user_description']
+        custom_text = request.form['custom_text']
+
+        print("🎵 Melodie:", song)
+        print("🎤 Artist:", artist)
+        print("🎧 Gen:", genre)
+        print("🌍 Traducere în:", language)
+        print("📝 Text personalizat:", custom_text)
+
+        try:
+            # Versuri de pe lyrics.ovh
+            response = requests.get(f"https://api.lyrics.ovh/v1/{artist}/{song}")
+            data = response.json()
+            lyrics = data.get('lyrics', '⚠️ Versuri negăsite.')
+
+            # Traducere dacă s-au găsit versuri
+            if lyrics and '⚠️' not in lyrics:
+                translated_lyrics = GoogleTranslator(source='auto', target=language).translate(lyrics)
+
+            # Imagine generată AI
+            cover_url = generate_cover_art(song, artist, genre, style, subject, user_description, custom_text)
+
+            # Link YouTube
+            search_query = urllib.parse.quote(f"{artist} {song}")
+            youtube_link = f"https://www.youtube.com/results?search_query={search_query}"
+
+            # Recomandări
+            recommendations = RECOMMENDATIONS.get(genre.lower(), [])
+
+        except Exception as e:
+            lyrics = f"⚠️ Eroare: {str(e)}"
+
+    return render_template("index.html",
+                           lyrics=lyrics,
+                           translated_lyrics=translated_lyrics,
+                           song=song,
+                           artist=artist,
+                           genre=genre,
+                           language=language,
+                           style=style,
+                           subject=subject,
+                           user_description=user_description,
+                           custom_text=custom_text,
+                           cover_url=cover_url,
+                           recommendations=recommendations,
+                           youtube_link=youtube_link)
+
+#  Pagina nouă - Generare automată de versuri + copertă
+@app.route('/generate-new-song', methods=['GET', 'POST'])
+def generate_new_song():
+    generated_lyrics = generated_cover = ""
+    language = genre = description = ""
+    num_verses = 3
+
+    if request.method == 'POST':
+        language = request.form['language']
+        genre = request.form['genre']
+        description = request.form['description']
+        num_verses = int(request.form['num_verses'])
+
+        print("🎤 Generare automată - Detalii primite:")
+        print("🌍 Limba:", language)
+        print("🎧 Gen:", genre)
+        print("📝 Descriere:", description)
+        print("📜 Număr de strofe:", num_verses)
+
+        try:
+            # ✍️ Generează versuri
+            lyrics_prompt = (
+                f"Generate {num_verses} stanzas of song lyrics in {language} "
+                f"in the {genre} genre. The song should be about: {description}. "
+                "Use poetic, emotional, and artistic language."
+            )
+
+            chat_response = openai.chat.completions.create(
+                model="gpt-4",
+                messages=[
+                    {"role": "system", "content": "You are a talented songwriter."},
+                    {"role": "user", "content": lyrics_prompt}
+                ],
+                temperature=0.7,
+                max_tokens=800
+            )
+
+            generated_lyrics = chat_response.choices[0].message.content.strip()
+
+            print("✅ Versuri generate cu succes!")
+
+            # 🎨 Generează coperta folosind aceeași funcție de pe pagina principală
+            prompt_imagine = (
+                f"A stunning, highly detailed, photorealistic album cover for a {genre} song. "
+                f"The song is about: '{description}'. "
+                f"Show a human figure with expressive emotions, dynamic pose, stylish clothing, "
+                f"background matching the mood of the song, golden hour lighting or dramatic neon lights, "
+                f"vibrant and rich color palette, cinematic atmosphere, 8K resolution, trending on ArtStation, masterpiece quality."
+            )
+
+            print("🖼 Prompt generare imagine:", prompt_imagine)
+
+            image_response = openai.images.generate(
+                model="dall-e-3",
+                prompt=prompt_imagine,
+                size="1024x1024",
+                quality="standard",
+                n=1
+            )
+
+            generated_cover = image_response.data[0].url
+            print("✅ Imagine generată cu succes!")
+
+        except Exception as e:
+            print("⚠️ Eroare generare:", e)
+            generated_lyrics = f"⚠️ Eroare la generare versuri/copertă: {str(e)}"
+            generated_cover = ""
+
+    return render_template("generate_new_song.html",
+                           generated_lyrics=generated_lyrics,
+                           generated_cover=generated_cover,
+                           language=language,
+                           genre=genre,
+                           description=description,
+                           num_verses=num_verses)
+
+
+#  Pornire server
+if __name__ == '__main__':
+    print("🚀 Aplicația pornește...")
+    app.run(debug=True)
+
+
+
+
+
+
+# index.html
+
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+    <meta charset="UTF-8">
+    <title>Lyrics & Cover Art Generator</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+
+    <h1>Lyrics & Cover Art Generator 🎵🎨</h1>
+
+    <!-- 🔥 Buton nou către Generare Automată -->
+    <div style="margin-bottom: 30px;">
+        <a href="/generate-new-song" class="generate-new-button">🎤 Generează versuri și copertă AI</a>
+    </div>
+
+    <form action="/" method="POST">
+        <input type="text" name="song" placeholder="Numele melodiei" required><br>
+        <input type="text" name="artist" placeholder="Artistul" required><br>
+        <input type="text" name="genre" placeholder="Gen muzical (ex: Rock)" required><br>
+
+        <select name="language" required>
+            <option value="">-- Alege limba de traducere --</option>
+            <option value="ro">Română</option>
+            <option value="en">Engleză</option>
+            <option value="de">Germană</option>
+            <option value="es">Spaniolă</option>
+            <option value="fr">Franceză</option>
+        </select><br>
+
+        <select name="style" required>
+            <option value="">-- Stil vizual --</option>
+            <option value="modern">Modern</option>
+            <option value="vintage">Vintage</option>
+            <option value="luxury">Luxury</option>
+            <option value="old">Old</option>
+            <option value="minimalist">Minimalist</option>
+        </select><br>
+
+        <select name="subject" required>
+            <option value="">-- Element central --</option>
+            <option value="human">Om</option>
+            <option value="dog">Câine</option>
+            <option value="cat">Pisică</option>
+        </select><br>
+
+        <textarea name="user_description" rows="3" placeholder="Cum vrei să arate imaginea?" style="width: 90%;" required></textarea><br>
+        <input type="text" name="custom_text" placeholder="Scrie ce vrei să apară pe poză (ex: Hit-ul anului!)" required><br>
+
+        <button type="submit">Generează 🎶</button>
+    </form>
+
+    {% if youtube_link %}
+    <div class="youtube-link">
+        <h3>🔗 Caută melodia pe YouTube</h3>
+        <a href="{{ youtube_link }}" target="_blank" class="youtube-button">🎬 Vezi pe YouTube</a>
+    </div>
+    {% endif %}
+
+    {% if lyrics and translated_lyrics %}
+    <div class="lyrics-container">
+        <div class="lyrics-column original">
+            <h3>🎼 Versuri originale</h3>
+            <pre>{{ lyrics }}</pre>
+        </div>
+        <div class="lyrics-column translated">
+            <h3>🌍 Traducere ({{ language.upper() }})</h3>
+            <pre>{{ translated_lyrics }}</pre>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if cover_url %}
+    <div class="cover-container">
+        <h2>Copertă generată AI 🎨</h2>
+        <img src="{{ cover_url }}" alt="Cover Art" class="cover-img-large"><br>
+        <a href="{{ cover_url }}" download="cover_art.png">
+            <button style="margin-top: 15px;">Descarcă coperta</button>
+        </a>
+    </div>
+    {% endif %}
+
+    {% if recommendations %}
+    <div class="recommendations">
+        <h3>🎧 Recomandări pe baza genului {{ genre|capitalize }}</h3>
+        <ul>
+            {% for track in recommendations %}
+                <li>{{ track }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+</body>
+</html>
+
+
+
+
+generate_new_song.html
+
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+    <meta charset="UTF-8">
+    <title>Generează Versuri și Copertă 🎤🎨</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+
+    <h1>Generează Versuri și Copertă AI 🎵🎨</h1>
+
+    <form action="/generate-new-song" method="POST" class="generate-song-form">
+        <select name="language" required>
+            <option value="">-- Alege limba versurilor --</option>
+            <option value="ro">Română</option>
+            <option value="en">Engleză</option>
+            <option value="es">Spaniolă</option>
+            <option value="fr">Franceză</option>
+            <option value="de">Germană</option>
+        </select><br>
+
+        <input type="number" name="num_verses" placeholder="Număr de strofe (ex: 4)" min="1" required><br>
+
+        <input type="text" name="genre" placeholder="Gen muzical (ex: Pop, Rock, Rap)" required><br>
+
+        <textarea name="description" rows="3" placeholder="Descriere piesă (despre ce vrei să fie)" required></textarea><br>
+
+        <button type="submit">Generează Versuri și Copertă 🎶</button>
+    </form>
+
+    {% if generated_lyrics %}
+    <div class="lyrics-container">
+        <div class="lyrics-column original">
+            <h3>🎼 Versuri generate</h3>
+            <pre>{{ generated_lyrics }}</pre>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if generated_cover %}
+    <div class="cover-container">
+        <h2>Copertă generată AI 🎨</h2>
+        <img src="{{ generated_cover }}" alt="Cover Art" class="cover-img-large"><br>
+        <a href="{{ generated_cover }}" download="generated_cover.png">
+            <button style="margin-top: 15px;">Descarcă coperta</button>
+        </a>
+    </div>
+    {% endif %}
+
+    <div style="margin-top: 30px;">
+        <a href="/" class="back-button">⏪ Înapoi la pagina principală</a>
+    </div>
+
+</body>
+</html>
+
+
+
+
+
+
+
+
+# styles.css
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: linear-gradient(to right, #e0eafc, #cfdef3);
+    color: #333;
+    text-align: center;
+    padding: 40px;
+}
+
+h1 {
+    color: #3b7dd8;
+    margin-bottom: 30px;
+}
+
+form {
+    background-color: #fff;
+    padding: 30px;
+    margin: 0 auto;
+    width: 90%;
+    max-width: 600px;
+    border-radius: 15px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+}
+
+input, select, textarea, button {
+    padding: 12px;
+    margin: 10px 0;
+    width: 100%;
+    font-size: 16px;
+    border-radius: 8px;
+    border: 1px solid #ccc;
+    box-sizing: border-box;
+}
+
+textarea {
+    resize: vertical;
+}
+
+button {
+    background-color: #3b7dd8;
+    color: white;
+    border: none;
+    font-weight: bold;
+    transition: background-color 0.3s, transform 0.3s;
+    cursor: pointer;
+}
+
+button:hover {
+    background-color: #2f64b5;
+    transform: scale(1.05);
+}
+
+/*  Versuri Originale și Traduse */
+.lyrics-container {
+    display: flex;
+    justify-content: center;
+    gap: 30px;
+    margin: 40px auto;
+    flex-wrap: wrap;
+    width: 90%;
+    max-width: 1200px;
+}
+
+.lyrics-column {
+    background-color: #ffffff;
+    padding: 20px;
+    flex: 1;
+    min-width: 300px;
+    border-radius: 15px;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+    text-align: left;
+}
+
+.lyrics-column.original {
+    border: 2px solid #3b7dd8;
+}
+
+.lyrics-column.translated {
+    border: 2px solid #4caf50;
+}
+
+.lyrics-column h3 {
+    margin-top: 0;
+    color: #333;
+}
+
+.cover-container {
+    margin-top: 30px;
+}
+
+.cover-img-large {
+    border-radius: 20px;
+    max-width: 600px;
+    width: 100%;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    margin-top: 20px;
+    transition: transform 0.5s ease;
+}
+
+.cover-img-large:hover {
+    transform: scale(1.03);
+}
+
+.recommendations ul {
+    list-style-type: none;
+    padding: 0;
+}
+
+.recommendations li {
+    padding: 5px 0;
+    font-size: 16px;
+}
+
+/*  Animations */
+@keyframes fadeIn {
+    from {opacity: 0;}
+    to {opacity: 1;}
+}
+
+@keyframes slideIn {
+    from {transform: translateY(20px); opacity: 0;}
+    to {transform: translateY(0); opacity: 1;}
+}
+
+/*  Responsive */
+@media (max-width: 768px) {
+    .lyrics-container {
+        flex-direction: column;
+        align-items: center;
+    }
+
+    form {
+        padding: 20px;
+    }
+}
+
+.youtube-link {
+    margin-top: 30px;
+}
+
+.youtube-button {
+    display: inline-block;
+    background-color: #ff0000;
+    color: white;
+    padding: 12px 25px;
+    margin-top: 10px;
+    font-size: 18px;
+    font-weight: bold;
+    border: none;
+    border-radius: 8px;
+    text-decoration: none;
+    transition: background-color 0.3s, transform 0.3s;
+}
+
+.youtube-button:hover {
+    background-color: #cc0000;
+    transform: scale(1.05);
+}
+
+
+.generate-new-button {
+    display: inline-block;
+    background-color: #ff7f50;
+    color: white;
+    padding: 12px 25px;
+    margin-bottom: 20px;
+    font-size: 18px;
+    font-weight: bold;
+    border: none;
+    border-radius: 8px;
+    text-decoration: none;
+    transition: background-color 0.3s, transform 0.3s;
+}
+
+.generate-new-button:hover {
+    background-color: #e0683d;
+    transform: scale(1.05);
+}
+
+
+/* Stil pentru generate_song_html*/
+
+.new-song-container {
+    margin-top: 30px;
+}
+
+.generated-lyrics {
+    background-color: #ffffff;
+    padding: 20px;
+    margin: 20px auto;
+    width: 90%;
+    max-width: 700px;
+    border-radius: 15px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    text-align: left;
+    font-size: 18px;
+    white-space: pre-wrap;
+}
+
+.generated-cover {
+    margin-top: 30px;
+}
+
+.generated-cover img {
+    border-radius: 20px;
+    max-width: 600px;
+    width: 100%;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    margin-top: 20px;
+    transition: transform 0.5s ease;
+}
+
+.generated-cover img:hover {
+    transform: scale(1.03);
+}
